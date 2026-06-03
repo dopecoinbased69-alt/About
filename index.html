@@ -1,0 +1,379 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>CNC Machined Octagonal Drone - Engineering Visualizer</title>
+    <style>
+        body { margin: 0; background-color: #020202; color: #00ffcc; font-family: 'Consolas', 'Courier New', monospace; overflow: hidden; touch-action: none; }
+        #ui-overlay { position: absolute; top: 20px; left: 20px; z-index: 10; pointer-events: none; }
+        .hud-panel { background: rgba(0, 15, 15, 0.85); border: 1px solid #00ffcc; padding: 15px; margin-bottom: 10px; text-transform: uppercase; letter-spacing: 2px; font-size: 11px; box-shadow: 0 0 15px rgba(0, 255, 204, 0.2); }
+        .hud-title { font-weight: bold; font-size: 15px; margin-bottom: 8px; color: #fff; border-bottom: 2px solid #00ffcc; padding-bottom: 4px; display: flex; justify-content: space-between; }
+        .stat-row { display: flex; justify-content: space-between; width: 220px; margin: 4px 0; border-bottom: 1px solid rgba(0, 255, 204, 0.1); }
+        .stat-val { color: #fff; }
+        canvas { display: block; }
+        .warning { color: #ff3300; animation: blink 1s infinite; }
+        @keyframes blink { 50% { opacity: 0; } }
+
+        /* Joystick Styles */
+        .joystick-zone {
+            position: absolute;
+            bottom: 40px;
+            width: 120px;
+            height: 120px;
+            background: rgba(0, 255, 204, 0.05);
+            border: 2px solid rgba(0, 255, 204, 0.2);
+            border-radius: 50%;
+            z-index: 20;
+            touch-action: none;
+        }
+        #joy-left { left: 40px; }
+        #joy-right { right: 40px; }
+        .joy-knob {
+            position: absolute;
+            width: 50px;
+            height: 50px;
+            background: rgba(0, 255, 204, 0.3);
+            border: 2px solid #00ffcc;
+            border-radius: 50%;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            pointer-events: none;
+        }
+    </style>
+</head>
+<body>
+    <div id="ui-overlay">
+        <div class="hud-panel">
+            <div class="hud-title"><span>CNC UNIT: X-880</span><span class="warning"> [ACTIVE]</span></div>
+            <div class="stat-row"><span>GEOMETRY:</span><span class="stat-val">FACETED / ANGULAR</span></div>
+            <div class="stat-row"><span>CHASSIS:</span><span class="stat-val">7075-T6 ALUMINUM</span></div>
+            <div class="stat-row"><span>LOAD PATH:</span><span class="stat-val">OCTAGONAL ISOGRID</span></div>
+            <div class="stat-row"><span>CURVATURE:</span><span class="stat-val">0.00% (STRICT)</span></div>
+        </div>
+        <div class="hud-panel">
+            <div class="hud-title">FLIGHT TELEMETRY</div>
+            <div class="stat-row"><span>MOTOR NODES:</span><span class="stat-val">04 [OCTO-POD]</span></div>
+            <div class="stat-row"><span>RPM (EST):</span><span class="stat-val">12,400</span></div>
+            <div class="stat-row"><span>STRESS TOL:</span><span class="stat-val">12.5 G-LOAD</span></div>
+        </div>
+    </div>
+
+    <!-- Joystick HTML -->
+    <div id="joy-left" class="joystick-zone"><div class="joy-knob"></div></div>
+    <div id="joy-right" class="joystick-zone"><div class="joy-knob"></div></div>
+
+    <script type="importmap">
+        {
+            "imports": {
+                "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+                "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+            }
+        }
+    </script>
+
+    <script type="module">
+        import * as THREE from 'three';
+        import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x020202);
+        scene.fog = new THREE.Fog(0x020202, 5, 100);
+
+        const camera = new THREE.PerspectiveCamera(40, window.innerWidth / window.innerHeight, 0.1, 1000);
+        camera.position.set(30, 25, 30);
+
+        const renderer = new THREE.WebGLRenderer({ antialias: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setPixelRatio(window.devicePixelRatio);
+        renderer.shadowMap.enabled = true;
+        document.body.appendChild(renderer.domElement);
+
+        const controls = new OrbitControls(camera, renderer.domElement);
+        controls.enableDamping = true;
+
+        // --- MATERIALS (Strict Flat Shading) ---
+        const matMilledAlum = new THREE.MeshStandardMaterial({
+            color: 0xa0a0b0,
+            metalness: 1.0,
+            roughness: 0.15,
+            flatShading: true
+        });
+
+        const matIsogridCarbon = new THREE.MeshStandardMaterial({
+            color: 0x0a0a0a,
+            metalness: 0.8,
+            roughness: 0.4,
+            flatShading: true
+        });
+
+        const matEdgeGlow = new THREE.LineBasicMaterial({ color: 0x00ffcc, transparent: true, opacity: 0.4 });
+        
+        const matProp = new THREE.MeshStandardMaterial({
+            color: 0x151515,
+            metalness: 0.9,
+            roughness: 0.1,
+            flatShading: true
+        });
+
+        // --- HELPER: Octagonal / Faceted Mesh ---
+        function createAngularMesh(geo, mat, parent) {
+            const mesh = new THREE.Mesh(geo, mat);
+            mesh.castShadow = true;
+            mesh.receiveShadow = true;
+            parent.add(mesh);
+
+            // Add highlight edges to emphasize CNC faceting
+            const edges = new THREE.EdgesGeometry(geo);
+            const line = new THREE.LineSegments(edges, matEdgeGlow);
+            mesh.add(line);
+            return mesh;
+        }
+
+        const drone = new THREE.Group();
+        scene.add(drone);
+
+        // 1. CENTRAL HUB (Double Stacked Octagon)
+        const hubGroup = new THREE.Group();
+        drone.add(hubGroup);
+
+        const hubPlateGeo = new THREE.CylinderGeometry(1.2, 1.4, 0.3, 8);
+        const hubBottom = createAngularMesh(hubPlateGeo, matMilledAlum, hubGroup);
+        hubBottom.position.y = -0.2;
+
+        const hubTop = createAngularMesh(new THREE.CylinderGeometry(1, 1.2, 0.2, 8), matIsogridCarbon, hubGroup);
+        hubTop.position.y = 0.15;
+
+        // 2. X-FRAME ARMS (Angular Beams)
+        const armLength = 4.0;
+        for (let i = 0; i < 4; i++) {
+            const angle = (i * Math.PI / 2) + (Math.PI / 4);
+            const armPivot = new THREE.Group();
+            armPivot.rotation.y = angle;
+            drone.add(armPivot);
+
+            const armShape = new THREE.Shape();
+            armShape.moveTo(0.4, -0.15);
+            armShape.lineTo(0.3, 0.15);
+            armShape.lineTo(-0.3, 0.15);
+            armShape.lineTo(-0.4, -0.15);
+
+            const armGeo = new THREE.ExtrudeGeometry(armShape, {
+                depth: armLength,
+                bevelEnabled: true,
+                bevelThickness: 0.05,
+                bevelSize: 0.05,
+                bevelSegments: 1 
+            });
+            const armMesh = createAngularMesh(armGeo, matMilledAlum, armPivot);
+            armMesh.position.set(0, 0, 1);
+
+            const gussetGeo = new THREE.BoxGeometry(0.1, 0.6, 1);
+            const gusset = createAngularMesh(gussetGeo, matIsogridCarbon, armPivot);
+            gusset.position.set(0, 0, 1.5);
+
+            const podPivot = new THREE.Group();
+            podPivot.position.z = armLength + 1;
+            armPivot.add(podPivot);
+
+            const podBaseGeo = new THREE.CylinderGeometry(0.5, 0.65, 0.7, 8);
+            createAngularMesh(podBaseGeo, matMilledAlum, podPivot);
+
+            const motorGeo = new THREE.CylinderGeometry(0.4, 0.4, 0.4, 8);
+            const motor = createAngularMesh(motorGeo, matIsogridCarbon, podPivot);
+            motor.position.y = 0.5;
+
+            const propPivot = new THREE.Group();
+            propPivot.position.y = 0.8;
+            propPivot.userData.isProp = true;
+            podPivot.add(propPivot);
+
+            const bladeShape = new THREE.Shape();
+            bladeShape.moveTo(0.08, 0);
+            bladeShape.lineTo(0.18, 1.8);
+            bladeShape.lineTo(0.0, 1.9); 
+            bladeShape.lineTo(-0.18, 1.8);
+            bladeShape.lineTo(-0.08, 0);
+
+            const bladeGeo = new THREE.ExtrudeGeometry(bladeShape, {
+                depth: 0.04,
+                bevelEnabled: true,
+                bevelThickness: 0.02,
+                bevelSize: 0.02,
+                bevelSegments: 1
+            });
+
+            for (let k = 0; k < 2; k++) {
+                const blade = createAngularMesh(bladeGeo, matProp, propPivot);
+                blade.rotation.y = k * Math.PI;
+                blade.rotation.x = -Math.PI / 2;
+                blade.rotation.z = (k === 0 ? 0.15 : -0.15);
+            }
+        }
+
+        // 4. OUTER PERIMETER FRAME
+        const ringRadius = 5.5;
+        const ringSegments = 8;
+        const ringGroup = new THREE.Group();
+        drone.add(ringGroup);
+
+        for (let i = 0; i < ringSegments; i++) {
+            const angleStart = (i / ringSegments) * Math.PI * 2;
+            const angleEnd = ((i + 1) / ringSegments) * Math.PI * 2;
+            const p1 = new THREE.Vector3(Math.cos(angleStart) * ringRadius, 0, Math.sin(angleStart) * ringRadius);
+            const p2 = new THREE.Vector3(Math.cos(angleEnd) * ringRadius, 0, Math.sin(angleEnd) * ringRadius);
+            const dist = p1.distanceTo(p2);
+            const mid = p1.clone().add(p2).multiplyScalar(0.5);
+            const segmentGeo = new THREE.BoxGeometry(0.25, 0.8, dist);
+            const segment = createAngularMesh(segmentGeo, matMilledAlum, ringGroup);
+            segment.position.copy(mid);
+            segment.lookAt(p2);
+            const nodeGeo = new THREE.CylinderGeometry(0.3, 0.3, 1.0, 8);
+            const node = createAngularMesh(nodeGeo, matIsogridCarbon, ringGroup);
+            node.position.copy(p1);
+        }
+
+        for (let i = 0; i < 8; i++) {
+            const angle = (i / 8) * Math.PI * 2 + (Math.PI/8);
+            const strutGeo = new THREE.BoxGeometry(0.1, 0.1, 3.5);
+            const strut = createAngularMesh(strutGeo, matMilledAlum, ringGroup);
+            strut.rotation.y = angle;
+            strut.position.x = Math.cos(angle) * 3.5;
+            strut.position.z = Math.sin(angle) * 3.5;
+            strut.lookAt(0,0,0);
+        }
+
+        const mainLight = new THREE.DirectionalLight(0xffffff, 3);
+        mainLight.position.set(10, 20, 10);
+        mainLight.castShadow = true;
+        scene.add(mainLight);
+
+        const accentLight = new THREE.PointLight(0x00ffcc, 2, 50);
+        accentLight.position.set(-5, 5, -5);
+        scene.add(accentLight);
+
+        scene.add(new THREE.AmbientLight(0x111111));
+
+        const gridHelper = new THREE.GridHelper(200, 100, 0x00ffcc, 0x111111);
+        gridHelper.position.y = -3;
+        scene.add(gridHelper);
+
+        const floor = new THREE.Mesh(new THREE.PlaneGeometry(500, 500), new THREE.MeshPhongMaterial({ color: 0x000000 }));
+        floor.rotation.x = -Math.PI / 2;
+        floor.position.y = -3.05;
+        floor.receiveShadow = true;
+        scene.add(floor);
+
+        // --- JOYSTICK LOGIC ---
+        const input = { left: { x: 0, y: 0 }, right: { x: 0, y: 0 } };
+        
+        function setupJoystick(id, inputObj) {
+            const zone = document.getElementById(id);
+            const knob = zone.querySelector('.joy-knob');
+            const maxDiff = 50;
+
+            const handleTouch = (e) => {
+                e.preventDefault();
+                const touch = e.targetTouches[0];
+                const rect = zone.getBoundingClientRect();
+                const centerX = rect.left + rect.width / 2;
+                const centerY = rect.top + rect.height / 2;
+                
+                let dx = touch.clientX - centerX;
+                let dy = touch.clientY - centerY;
+                const dist = Math.sqrt(dx*dx + dy*dy);
+                
+                if (dist > maxDiff) {
+                    dx *= maxDiff / dist;
+                    dy *= maxDiff / dist;
+                }
+
+                knob.style.transform = `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px))`;
+                inputObj.x = dx / maxDiff;
+                inputObj.y = -dy / maxDiff; // Invert Y
+            };
+
+            const reset = () => {
+                knob.style.transform = `translate(-50%, -50%)`;
+                inputObj.x = 0; inputObj.y = 0;
+            };
+
+            zone.addEventListener('touchstart', handleTouch);
+            zone.addEventListener('touchmove', handleTouch);
+            zone.addEventListener('touchend', reset);
+        }
+
+        setupJoystick('joy-left', input.left);
+        setupJoystick('joy-right', input.right);
+
+        // --- CAMERA FOLLOW SYSTEM ---
+        const idealOffset = new THREE.Vector3(-22, 16, -28); 
+        const camLookAt = new THREE.Vector3();
+
+        // --- ANIMATION LOOP ---
+        const clock = new THREE.Clock();
+        const droneVel = new THREE.Vector3();
+        let droneBaseY = 0;
+
+        function animate() {
+            requestAnimationFrame(animate);
+            const delta = clock.getDelta();
+            const time = clock.getElapsedTime();
+
+            // 1. Process Joystick Inputs
+            // Left Stick: Y = Altitude, X = Yaw
+            droneBaseY += input.left.y * 0.1;
+            droneBaseY = Math.max(-2, Math.min(10, droneBaseY));
+            drone.rotation.y -= input.left.x * 0.05;
+
+            // Right Stick: Local movement (Pitch/Roll)
+            const forward = new THREE.Vector3(0, 0, 1).applyQuaternion(drone.quaternion);
+            const right = new THREE.Vector3(1, 0, 0).applyQuaternion(drone.quaternion);
+            
+            drone.position.addScaledVector(forward, input.right.y * 0.15);
+            drone.position.addScaledVector(right, input.right.x * 0.15);
+
+            // Tilt drone based on input
+            const targetTiltX = -input.right.y * 0.25;
+            const targetTiltZ = -input.right.x * 0.25;
+            drone.rotation.x = THREE.MathUtils.lerp(drone.rotation.x, targetTiltX, 0.1);
+            drone.rotation.z = THREE.MathUtils.lerp(drone.rotation.z, targetTiltZ, 0.1);
+
+            // 2. Original Visual Logic
+            drone.traverse((child) => {
+                if (child.userData.isProp) {
+                    // Prop speed linked to throttle
+                    child.rotation.y += 0.4 + (Math.abs(input.left.y) * 0.4);
+                }
+            });
+
+            // Combine base height with hover oscillation
+            drone.position.y = droneBaseY + (Math.sin(time * 0.8) * 0.2);
+
+            // --- CAMERA FOLLOW LOGIC ---
+            // Local space offset transformed to world space relative to drone
+            const currentOffset = idealOffset.clone().applyQuaternion(drone.quaternion);
+            const targetCamPos = drone.position.clone().add(currentOffset);
+            
+            // Smoothly move the camera to that position
+            camera.position.lerp(targetCamPos, 0.05);
+            
+            // Update controls target to keep looking at drone
+            controls.target.lerp(drone.position, 0.1);
+
+            controls.update();
+            renderer.render(scene, camera);
+        }
+
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        animate();
+    </script>
+  <a href="about.html">Learn More</a>
+</body>
+</html>
